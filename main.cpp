@@ -4,6 +4,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "DataStructures.h"
@@ -92,6 +93,22 @@ bool checkBrackets(const vector<Token>& tokens) {
     return true;
 }
 
+// Prints one line of the source code, to show where the error is.
+void showLine(const string& code, int number) {
+    istringstream input(code);
+    string line;
+    for (int i = 1; getline(input, line); i++) {
+        if (i == number) cout << YELLOW << "  " << number << " | " << line << '\n' << RESET;
+    }
+}
+
+void showSymbols(const vector<Symbol>& symbols) {
+    heading("Symbol Table");
+    cout << CYAN << left << setw(14) << "Variable" << "Declared on line\n" << RESET;
+    for (const Symbol& s : symbols) cout << setw(14) << s.name << s.line << '\n';
+    cout << right;
+}
+
 void compile(const string& code) {
     loading("Analyzing");
     vector<Token> tokens = Lexer().tokenize(code);
@@ -102,6 +119,7 @@ void compile(const string& code) {
     for (const Token& t : tokens) {
         if (t.type == UNKNOWN) {
             cout << RED << "Line " << t.line << ": invalid token '" << t.text << "'\n" << RESET;
+            showLine(code, t.line);
             bad++;
         }
     }
@@ -115,16 +133,18 @@ void compile(const string& code) {
         return;
     }
 
-    heading("Syntax Check");
+    heading("Syntax and Variable Check");
     Parser parser(tokens);
     TreeNode* tree = parser.parse();
     if (parser.hasError()) {
-        cout << RED << "Line " << parser.errorLine << ": " << parser.getError()
-             << "\n\nRESULT: Code has errors.\n" << RESET;
+        cout << RED << "Line " << parser.errorLine << ": " << parser.getError() << '\n' << RESET;
+        showLine(code, parser.errorLine);
+        cout << RED << "\nRESULT: Code has errors.\n" << RESET;
     } else {
-        cout << GREEN << "Syntax is correct.\n" << RESET;
+        cout << GREEN << "Syntax and variables are correct.\n" << RESET;
         heading("Parse Tree");
         tree->print();
+        showSymbols(parser.symbols);
         cout << GREEN << "\nRESULT: Code is valid.\n" << RESET;
     }
     delete tree;

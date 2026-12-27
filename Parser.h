@@ -27,6 +27,12 @@ struct TreeNode {
     }
 };
 
+// One row of the symbol table.
+struct Symbol {
+    std::string name;
+    int line;   // where it was declared
+};
+
 /* Grammar
    program   -> statement*
    statement -> "int" ID ["=" expr] ";" | ID "=" expr ";" | "print" expr ";"
@@ -42,6 +48,19 @@ class Parser {
     Queue<Token> tokens;
     std::string error;
     int depth = 0;   // stops very deep nesting
+
+    bool isDeclared(const std::string& name) const {
+        for (const Symbol& s : symbols)
+            if (s.name == name) return true;
+        return false;
+    }
+
+    // Saves an error about the meaning of a variable (only the first error).
+    void report(const Token& t, const std::string& message) {
+        if (!error.empty()) return;
+        error = "Variable '" + t.text + "' " + message;
+        errorLine = t.line;
+    }
 
     Token peek() const { return tokens.front(); }
 
@@ -69,16 +88,20 @@ class Parser {
         if (t.text == "int") {
             take();
             TreeNode* node = new TreeNode("Declaration");
-            if (peek().type == IDENTIFIER) node->add(new TreeNode(take().text));
+            Token name = peek();
+            if (name.type == IDENTIFIER) node->add(new TreeNode(take().text));
             else fail("a variable name");
+            if (error.empty() && isDeclared(name.text)) report(name, "is declared twice");
             if (error.empty() && peek().text == "=") {
                 take();
                 node->add(expression());
             }
             if (error.empty()) expect(";");
+            if (error.empty()) symbols.push_back({name.text, name.line});
             return node;
         }
         if (t.type == IDENTIFIER) {
+            if (!isDeclared(t.text)) report(t, "is not declared");
             TreeNode* node = new TreeNode("Assignment");
             node->add(new TreeNode(take().text));
             expect("=");
@@ -161,6 +184,8 @@ class Parser {
     }
 
     TreeNode* factor() {
+        if (peek().type == IDENTIFIER && !isDeclared(peek().text))
+            report(peek(), "is not declared");
         if (peek().type == NUMBER || peek().type == IDENTIFIER)
             return new TreeNode(take().text);
         if (peek().text == "(") {
@@ -181,6 +206,7 @@ class Parser {
 
 public:
     int errorLine = 0;
+    std::vector<Symbol> symbols;
 
     Parser(const std::vector<Token>& list) {
         for (const Token& t : list) tokens.enqueue(t);

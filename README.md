@@ -6,6 +6,7 @@ A C++ console program that tokenizes a small language, checks its syntax and sho
 - **Queue:** holds tokens; the parser reads them from the front.
 - **Stack:** checks that brackets are balanced.
 - **Parse tree:** built while parsing.
+- **Symbol table:** finds undeclared and twice declared variables.
 
 ## The language
     int x = 5;
@@ -32,4 +33,4 @@ Comments start with `//`.
 On Windows use `.\main`. To load a sample, choose 2 and enter `samples/correct.txt`.
 
 ## Limitations
-This is only a front-end: it does not run the code or check whether variables were declared. Syntax checking stops at the first error.
+This is only a front-end: it does not run the code. There is one scope for all variables. Parsing stops at the first error.
