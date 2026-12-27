@@ -20,6 +20,7 @@ using namespace std;
 #define YELLOW  "\033[93m"
 #define MAGENTA "\033[95m"
 #define CYAN    "\033[96m"
+#define BLUE    "\033[94m"
 
 // Waits for the given milliseconds (used for animation).
 void pause(int ms) {
@@ -61,12 +62,46 @@ void heading(const char* text) {
     cout << MAGENTA << "\n--- " << text << " ---\n" << RESET;
 }
 
+// Each token type gets its own color.
+const char* colorOf(TokenType type) {
+    if (type == KEYWORD) return MAGENTA;
+    if (type == IDENTIFIER) return CYAN;
+    if (type == NUMBER) return YELLOW;
+    if (type == OPERATOR) return GREEN;
+    if (type == UNKNOWN) return RED;
+    return BLUE;
+}
+
+// Big PASS or FAIL at the end.
+void showResult(bool ok) {
+    const char* pass[] = {
+        "   ####    ###    ####   ####",
+        "   #   #  #   #  #      #",
+        "   ####   #####   ###    ###",
+        "   #      #   #      #      #",
+        "   #      #   #  ####   ####"};
+    const char* failed[] = {
+        "   #####   ###   #####  #",
+        "   #      #   #    #    #",
+        "   ####   #####    #    #",
+        "   #      #   #    #    #",
+        "   #      #   #  #####  #####"};
+    cout << (ok ? GREEN : RED) << '\n';
+    for (int i = 0; i < 5; i++) {
+        cout << (ok ? pass[i] : failed[i]) << '\n' << flush;
+        pause(90);
+    }
+    cout << (ok ? "\nRESULT: Code is valid. Great job!\n" : "\nRESULT: Code has errors. Fix and try again!\n") << RESET;
+}
+
 void showTokens(const vector<Token>& tokens) {
     heading("Tokens");
     cout << CYAN << left << setw(8) << "Line" << setw(14) << "Type" << "Text\n" << RESET;
     for (const Token& t : tokens) {
         if (t.type == END_OF_FILE) break;
-        cout << setw(8) << t.line << setw(14) << typeName(t.type) << t.text << '\n';
+        cout << colorOf(t.type) << setw(8) << t.line << setw(14) << typeName(t.type)
+             << t.text << RESET << '\n' << flush;
+        pause(20);
     }
     cout << right;
 }
@@ -111,7 +146,7 @@ void showSymbols(const vector<Symbol>& symbols) {
 }
 
 void compile(const string& code) {
-    loading("Analyzing");
+    loading("Step 1: Reading tokens");
     vector<Token> tokens = Lexer().tokenize(code);
     showTokens(tokens);
 
@@ -126,21 +161,23 @@ void compile(const string& code) {
     }
     if (bad == 0) cout << GREEN << "No invalid tokens.\n" << RESET;
 
+    loading("Step 2: Matching brackets");
     heading("Bracket Check");
     bool balanced = checkBrackets(tokens);
 
     if (bad > 0 || !balanced) {
-        cout << RED << "\nRESULT: Code has errors.\n" << RESET;
+        showResult(false);
         return;
     }
 
+    loading("Step 3: Parsing");
     heading("Syntax and Variable Check");
     Parser parser(tokens);
     TreeNode* tree = parser.parse();
     if (parser.hasError()) {
         cout << RED << "Line " << parser.errorLine << ": " << parser.getError() << '\n' << RESET;
         showLine(code, parser.errorLine);
-        cout << RED << "\nRESULT: Code has errors.\n" << RESET;
+        showResult(false);
     } else {
         cout << GREEN << "Syntax and variables are correct.\n" << RESET;
         heading("Parse Tree");
@@ -148,7 +185,7 @@ void compile(const string& code) {
         showSymbols(parser.symbols);
         heading("Three-Address Code");
         CodeGenerator().generate(tree);
-        cout << GREEN << "\nRESULT: Code is valid.\n" << RESET;
+        showResult(true);
     }
     delete tree;
 }
