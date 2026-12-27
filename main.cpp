@@ -10,6 +10,7 @@
 #include "DataStructures.h"
 #include "Lexer.h"
 #include "Parser.h"
+#include "CodeGen.h"
 
 using namespace std;
 
@@ -145,6 +146,8 @@ void compile(const string& code) {
         heading("Parse Tree");
         tree->print();
         showSymbols(parser.symbols);
+        heading("Three-Address Code");
+        CodeGenerator().generate(tree);
         cout << GREEN << "\nRESULT: Code is valid.\n" << RESET;
     }
     delete tree;
