@@ -21,6 +21,11 @@ class CodeGenerator {
     std::string value(const TreeNode* node) {
         if (node->children.empty()) return node->label;   // number or variable
         std::string left = value(node->children[0]);
+        if (node->children.size() == 1) {   // unary - or !
+            std::string result = name('t', ++temps);
+            std::cout << "    " << result << " = " << node->label << left << '\n';
+            return result;
+        }
         std::string right = value(node->children[1]);
         std::string temp = name('t', ++temps);
         std::cout << "    " << temp << " = " << left << " " << node->label << " " << right << '\n';

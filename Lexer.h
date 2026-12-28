@@ -52,11 +52,13 @@ public:
                     if (!std::isdigit((unsigned char)code[i])) type = UNKNOWN;   // like 12ab
                     i++;
                 }
-            } else if (std::string("+-*/=<>!").find(code[i]) != std::string::npos) {
+            } else if ((c == '&' || c == '|') && i + 1 < code.size() && code[i + 1] == code[i]) {
+                type = OPERATOR;   // && or ||
+                i += 2;
+            } else if (std::string("+-*/%=<>!").find(code[i]) != std::string::npos) {
                 type = OPERATOR;
                 i++;
                 if (i < code.size() && code[i] == '=' && std::string("=<>!").find(code[start]) != std::string::npos) i++;
-                if (code.substr(start, i - start) == "!") type = UNKNOWN;
             } else {
                 type = std::string("(){};").find(code[i]) != std::string::npos ? SYMBOL : UNKNOWN;
                 i++;

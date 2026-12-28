@@ -1,8 +1,9 @@
-// Parser: checks the grammar and builds a parse tree.
+// Parser: checks the grammar and variables, and builds a parse tree.
 #ifndef PARSER_H
 #define PARSER_H
 
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "DataStructures.h"
@@ -30,37 +31,42 @@ struct TreeNode {
 // One row of the symbol table.
 struct Symbol {
     std::string name;
-    int line;   // where it was declared
+    int line;             // where it was declared
+    int scope;            // 0 = global, 1 = inside one block, ...
+    std::string unique;   // name used in the tree (x, x#2, ...)
+    bool visible;         // false after its block ends
+    bool initialized;     // true once it surely has a value
+};
+
+struct Message {
+    int line;
+    std::string text;
 };
 
 /* Grammar
-   program   -> statement*
-   statement -> "int" ID ["=" expr] ";" | ID "=" expr ";" | "print" expr ";"
-              | "if" "(" condition ")" block ["else" block]
-              | "while" "(" condition ")" block
-   block     -> "{" statement* "}"
-   condition -> expr [ (== != < > <= >=) expr ]
-   expr      -> term  { (+ -) term }
-   term      -> factor { (* /) factor }
-   factor    -> NUMBER | ID | "(" expr ")"
+   program    -> statement*
+   statement  -> "int" ID ["=" expr] ";" | ID "=" expr ";" | "print" expr ";"
+               | "if" "(" expr ")" block ["else" (block | if-statement)]
+               | "while" "(" expr ")" block
+   block      -> "{" statement* "}"
+   expr       -> and  { "||" and }
+   and        -> comparison { "&&" comparison }
+   comparison -> sum [ (== != < > <= >=) sum ]
+   sum        -> term  { (+ -) term }
+   term       -> unary { (* / %) unary }
+   unary      -> ("-" | "!") unary | factor
+   factor     -> NUMBER | ID | "(" expr ")"
 */
 class Parser {
+    static const int MAX_DEPTH = 100;        // nesting limit (protects the call stack)
+    static const int MAX_OPERATORS = 2000;   // tree size limit
+    static const size_t MAX_ERRORS = 20;
+
     Queue<Token> tokens;
-    std::string error;
-    int depth = 0;   // stops very deep nesting
-
-    bool isDeclared(const std::string& name) const {
-        for (const Symbol& s : symbols)
-            if (s.name == name) return true;
-        return false;
-    }
-
-    // Saves an error about the meaning of a variable (only the first error).
-    void report(const Token& t, const std::string& message) {
-        if (!error.empty()) return;
-        error = "Variable '" + t.text + "' " + message;
-        errorLine = t.line;
-    }
+    bool panic = false;   // true after a syntax error, until we recover
+    int depth = 0;
+    int operators = 0;
+    int scope = 0;
 
     Token peek() const { return tokens.front(); }
 
@@ -70,17 +76,86 @@ class Parser {
         return t;
     }
 
-    // Saves only the first error.
+    bool stopped() const { return errors.size() >= MAX_ERRORS; }
+
+    void addError(int line, const std::string& text) {
+        if (!stopped()) errors.push_back({line, text});
+    }
+
+    // Syntax error: only the first one until we recover.
     void fail(const std::string& expected) {
-        if (!error.empty()) return;
-        Token t = peek();
-        error = "Expected " + expected + " but found '" + t.text + "'";
-        errorLine = t.line;
+        if (panic) return;
+        panic = true;
+        addError(peek().line, "Expected " + expected + " but found '" + peek().text + "'");
     }
 
     void expect(const std::string& text) {
+        if (panic) return;
         if (peek().text == text) take();
         else fail("'" + text + "'");
+    }
+
+    // Skips the broken statement so that later errors can also be found.
+    void recover() {
+        int open = 0;
+        while (peek().type != END_OF_FILE) {
+            std::string s = peek().text;
+            if (open == 0 && (s == "int" || s == "print" || s == "if" || s == "while" || s == "}")) break;
+            take();
+            if (s == "{") open++;
+            else if (s == "}") open--;
+            if (open == 0 && (s == ";" || (s == "}" && peek().text != "else"))) break;
+        }
+        panic = false;
+    }
+
+    // Innermost visible variable with this name, or -1.
+    int find(const std::string& name) const {
+        for (int i = (int)symbols.size() - 1; i >= 0; i--)
+            if (symbols[i].visible && symbols[i].name == name) return i;
+        return -1;
+    }
+
+    // Adds the variable and puts its name in front of the declaration node.
+    void declare(const Token& t, bool initialized, TreeNode* node) {
+        std::string unique = t.text;
+        int old = find(t.text);
+        if (old >= 0 && symbols[old].scope == scope) {
+            addError(t.line, "Variable '" + t.text + "' is declared twice");
+        } else {
+            int count = 1;
+            for (const Symbol& s : symbols)
+                if (s.name == t.text) count++;
+            if (count > 1) {
+                std::ostringstream out;
+                out << t.text << '#' << count;
+                unique = out.str();
+            }
+            symbols.push_back({t.text, t.line, scope, unique, true, initialized});
+        }
+        node->children.insert(node->children.begin(), new TreeNode(unique));
+    }
+
+    // A variable read inside an expression.
+    TreeNode* use(const Token& t) {
+        int i = find(t.text);
+        if (i < 0) {
+            addError(t.line, "Variable '" + t.text + "' is not declared");
+            return new TreeNode(t.text);
+        }
+        if (!symbols[i].initialized)
+            warnings.push_back({t.line, "Variable '" + t.text + "' may be used before it gets a value"});
+        return new TreeNode(symbols[i].unique);
+    }
+
+    std::vector<bool> saveState() const {
+        std::vector<bool> state;
+        for (const Symbol& s : symbols) state.push_back(s.initialized);
+        return state;
+    }
+
+    void restoreState(const std::vector<bool>& state) {
+        for (size_t i = 0; i < state.size(); i++) symbols[i].initialized = state[i];
     }
 
     TreeNode* statement() {
@@ -88,115 +163,203 @@ class Parser {
         if (t.text == "int") {
             take();
             TreeNode* node = new TreeNode("Declaration");
-            Token name = peek();
-            if (name.type == IDENTIFIER) node->add(new TreeNode(take().text));
-            else fail("a variable name");
-            if (error.empty() && isDeclared(name.text)) report(name, "is declared twice");
-            if (error.empty() && peek().text == "=") {
+            if (peek().type != IDENTIFIER) {
+                fail("a variable name");
+                return node;
+            }
+            Token name = take();
+            bool hasValue = peek().text == "=";
+            if (hasValue) {
                 take();
                 node->add(expression());
             }
-            if (error.empty()) expect(";");
-            if (error.empty()) symbols.push_back({name.text, name.line});
+            // Declared even if ';' is missing, to avoid false "not declared" errors.
+            declare(name, hasValue, node);
+            expect(";");
             return node;
         }
         if (t.type == IDENTIFIER) {
-            if (!isDeclared(t.text)) report(t, "is not declared");
+            take();
             TreeNode* node = new TreeNode("Assignment");
-            node->add(new TreeNode(take().text));
+            int i = find(t.text);
+            if (i < 0) addError(t.line, "Variable '" + t.text + "' is not declared");
+            node->add(new TreeNode(i < 0 ? t.text : symbols[i].unique));
             expect("=");
-            if (error.empty()) node->add(expression());
-            if (error.empty()) expect(";");
+            if (!panic) {
+                node->add(expression());
+                if (i >= 0) symbols[i].initialized = true;
+            }
+            expect(";");
             return node;
         }
         if (t.text == "print") {
             take();
             TreeNode* node = new TreeNode("Print");
             node->add(expression());
-            if (error.empty()) expect(";");
+            expect(";");
             return node;
         }
-        if (t.text == "if" || t.text == "while") {
+        if (t.text == "if") return ifStatement();
+        if (t.text == "while") {
             take();
-            TreeNode* node = new TreeNode(t.text == "if" ? "If" : "While");
+            TreeNode* node = new TreeNode("While");
             expect("(");
-            if (error.empty()) node->add(condition());
-            if (error.empty()) expect(")");
-            if (error.empty()) node->add(block());
-            if (error.empty() && t.text == "if" && peek().text == "else") {
-                take();
-                node->add(new TreeNode("Else"))->add(block());
-            }
+            if (!panic) node->add(expression());
+            expect(")");
+            std::vector<bool> before = saveState();
+            if (!panic) node->add(block());
+            restoreState(before);   // the loop may run zero times
             return node;
         }
         fail("a statement");
         return new TreeNode("Error");
     }
 
+    TreeNode* ifStatement() {
+        take();
+        TreeNode* node = new TreeNode("If");
+        expect("(");
+        if (!panic) node->add(expression());
+        expect(")");
+        std::vector<bool> before = saveState();
+        if (!panic) node->add(block());
+        std::vector<bool> afterThen = saveState();
+        restoreState(before);
+        if (!panic && peek().text == "else") {
+            take();
+            TreeNode* other = node->add(new TreeNode("Else"));
+            if (peek().text == "if") {
+                if (++depth > MAX_DEPTH) fail("less nesting");
+                else other->add(ifStatement());
+                depth--;
+            } else {
+                other->add(block());
+            }
+            // Initialized after if/else only when both branches set it.
+            for (size_t i = 0; i < before.size(); i++)
+                symbols[i].initialized = before[i] || (afterThen[i] && symbols[i].initialized);
+        }
+        return node;
+    }
+
     TreeNode* block() {
         TreeNode* node = new TreeNode("Block");
-        if (++depth > 100) fail("less nesting");
-        if (error.empty()) expect("{");
-        while (error.empty() && peek().text != "}" && peek().type != END_OF_FILE)
-            node->add(statement());
-        if (error.empty()) expect("}");
+        if (++depth > MAX_DEPTH) fail("less nesting");
+        expect("{");
+        if (!panic) {
+            scope++;
+            while (!stopped() && peek().text != "}" && peek().type != END_OF_FILE) {
+                node->add(statement());
+                if (panic) recover();
+            }
+            for (Symbol& s : symbols)
+                if (s.scope == scope) s.visible = false;
+            scope--;
+            expect("}");
+        }
         depth--;
         return node;
     }
 
-    TreeNode* condition() {
-        TreeNode* left = expression();
-        std::string op = peek().text;
-        if (error.empty() && (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=")) {
-            take();
-            TreeNode* node = new TreeNode(op);
-            node->add(left);
-            node->add(expression());
-            return node;
+    bool allowOperator() {
+        if (++operators <= MAX_OPERATORS) return true;
+        fail("fewer operators");
+        return false;
+    }
+
+    TreeNode* join(const std::string& op, TreeNode* left, TreeNode* right) {
+        TreeNode* node = new TreeNode(op);
+        node->add(left);
+        node->add(right);
+        return node;
+    }
+
+    TreeNode* expression() {
+        TreeNode* left = andExpression();
+        while (!panic && peek().text == "||" && allowOperator()) {
+            std::string op = take().text;
+            TreeNode* right = andExpression();
+            left = join(op, left, right);
         }
         return left;
     }
 
-    TreeNode* expression() {
+    TreeNode* andExpression() {
+        TreeNode* left = comparison();
+        while (!panic && peek().text == "&&" && allowOperator()) {
+            std::string op = take().text;
+            TreeNode* right = comparison();
+            left = join(op, left, right);
+        }
+        return left;
+    }
+
+    TreeNode* comparison() {
+        TreeNode* left = sum();
+        std::string op = peek().text;
+        if (!panic && (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=")
+            && allowOperator()) {
+            take();
+            TreeNode* right = sum();
+            return join(op, left, right);
+        }
+        return left;
+    }
+
+    TreeNode* sum() {
         TreeNode* left = term();
-        int count = 0;
-        while (error.empty() && (peek().text == "+" || peek().text == "-")) {
-            if (++count > 100) { fail("a shorter expression"); break; }
-            TreeNode* node = new TreeNode(take().text);
-            node->add(left);
-            node->add(term());
-            left = node;
+        while (!panic && (peek().text == "+" || peek().text == "-") && allowOperator()) {
+            std::string op = take().text;
+            TreeNode* right = term();
+            left = join(op, left, right);
         }
         return left;
     }
 
     TreeNode* term() {
-        TreeNode* left = factor();
-        int count = 0;
-        while (error.empty() && (peek().text == "*" || peek().text == "/")) {
-            if (++count > 100) { fail("a shorter expression"); break; }
-            TreeNode* node = new TreeNode(take().text);
-            node->add(left);
-            node->add(factor());
-            left = node;
+        TreeNode* left = unary();
+        while (!panic && (peek().text == "*" || peek().text == "/" || peek().text == "%") && allowOperator()) {
+            std::string op = take().text;
+            TreeNode* right = unary();
+            if (op != "*" && right->label.find_first_not_of('0') == std::string::npos)
+                addError(peek().line, "Division by zero");
+            left = join(op, left, right);
         }
         return left;
     }
 
+    TreeNode* unary() {
+        if (peek().text != "-" && peek().text != "!") return factor();
+        if (++depth > MAX_DEPTH) {
+            fail("less nesting");
+            depth--;
+            return new TreeNode("Error");
+        }
+        TreeNode* node = new TreeNode(take().text);
+        node->add(unary());
+        depth--;
+        return node;
+    }
+
     TreeNode* factor() {
-        if (peek().type == IDENTIFIER && !isDeclared(peek().text))
-            report(peek(), "is not declared");
-        if (peek().type == NUMBER || peek().type == IDENTIFIER)
-            return new TreeNode(take().text);
+        if (peek().type == NUMBER) {
+            Token t = take();
+            size_t first = t.text.find_first_not_of('0');
+            std::string digits = first == std::string::npos ? "0" : t.text.substr(first);
+            if (digits.size() > 10 || (digits.size() == 10 && digits > "2147483647"))
+                addError(t.line, "Number '" + t.text + "' is too large for int");
+            return new TreeNode(t.text);
+        }
+        if (peek().type == IDENTIFIER) return use(take());
         if (peek().text == "(") {
             take();
-            if (++depth > 100) {
+            if (++depth > MAX_DEPTH) {
                 fail("less nesting");
                 depth--;
                 return new TreeNode("Error");
             }
             TreeNode* inside = expression();
-            if (error.empty()) expect(")");
+            expect(")");
             depth--;
             return inside;
         }
@@ -205,8 +368,9 @@ class Parser {
     }
 
 public:
-    int errorLine = 0;
     std::vector<Symbol> symbols;
+    std::vector<Message> errors;
+    std::vector<Message> warnings;
 
     Parser(const std::vector<Token>& list) {
         for (const Token& t : list) tokens.enqueue(t);
@@ -215,12 +379,20 @@ public:
     // Caller must delete the returned tree.
     TreeNode* parse() {
         TreeNode* root = new TreeNode("Program");
-        while (error.empty() && peek().type != END_OF_FILE) root->add(statement());
+        while (!stopped() && peek().type != END_OF_FILE) {
+            if (peek().text == "}") {
+                fail("a statement");
+                take();
+                panic = false;
+                continue;
+            }
+            root->add(statement());
+            if (panic) recover();
+        }
         return root;
     }
 
-    bool hasError() const { return !error.empty(); }
-    std::string getError() const { return error; }
+    bool hasError() const { return !errors.empty(); }
 };
 
 #endif

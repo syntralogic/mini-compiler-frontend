@@ -140,8 +140,8 @@ void showLine(const string& code, int number) {
 
 void showSymbols(const vector<Symbol>& symbols) {
     heading("Symbol Table");
-    cout << CYAN << left << setw(14) << "Variable" << "Declared on line\n" << RESET;
-    for (const Symbol& s : symbols) cout << setw(14) << s.name << s.line << '\n';
+    cout << CYAN << left << setw(14) << "Variable" << setw(20) << "Declared on line" << "Scope\n" << RESET;
+    for (const Symbol& s : symbols) cout << setw(14) << s.unique << setw(20) << s.line << s.scope << '\n';
     cout << right;
 }
 
@@ -174,9 +174,13 @@ void compile(const string& code) {
     heading("Syntax and Variable Check");
     Parser parser(tokens);
     TreeNode* tree = parser.parse();
+    for (const Message& w : parser.warnings)
+        cout << YELLOW << "Warning, line " << w.line << ": " << w.text << '\n' << RESET;
     if (parser.hasError()) {
-        cout << RED << "Line " << parser.errorLine << ": " << parser.getError() << '\n' << RESET;
-        showLine(code, parser.errorLine);
+        for (const Message& e : parser.errors) {
+            cout << RED << "Line " << e.line << ": " << e.text << '\n' << RESET;
+            showLine(code, e.line);
+        }
         showResult(false);
     } else {
         cout << GREEN << "Syntax and variables are correct.\n" << RESET;

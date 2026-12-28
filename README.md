@@ -14,6 +14,9 @@ A C++ console program that tokenizes a small language, checks its syntax, shows 
     print x * 2;
     if (x > 3) { print x; } else { print 0; }
     while (x < 10) { x = x + 1; }
+    if (x > 0 && !(x == 3)) { print -x % 2; } else if (x == 0) { print 0; }
+
+Operators: `+ - * / %`, comparisons, `&& || !` and unary minus. Each block has its own scope; a shadowed variable is shown as `x#2`.
 
 Comments start with `//`.
 
@@ -34,4 +37,7 @@ Comments start with `//`.
 On Windows use `.\main`. To load a sample, choose 2 and enter `samples/correct.txt`.
 
 ## Limitations
-This is only a front-end: it does not run the code. There is one scope for all variables. Parsing stops at the first error.
+This is only a front-end: it does not run the code. The only type is `int`. `&&` and `||` do not short-circuit. Lexical and bracket errors are reported before parsing starts.
+
+## Tests
+    bash tests/run.sh
