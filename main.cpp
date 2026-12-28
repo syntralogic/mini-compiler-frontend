@@ -11,6 +11,7 @@
 #include "Lexer.h"
 #include "Parser.h"
 #include "CodeGen.h"
+#include "Interpreter.h"
 
 using namespace std;
 
@@ -106,8 +107,10 @@ void showTokens(const vector<Token>& tokens) {
     cout << right;
 }
 
+void showLine(const string& code, int number, int column = 0);
+
 // Uses a stack to check that every bracket has a partner.
-bool checkBrackets(const vector<Token>& tokens) {
+bool checkBrackets(const vector<Token>& tokens, const string& code) {
     Stack<Token> open;
     for (const Token& t : tokens) {
         if (t.text == "(" || t.text == "{") {
@@ -116,6 +119,7 @@ bool checkBrackets(const vector<Token>& tokens) {
             string need = t.text == ")" ? "(" : "{";
             if (open.isEmpty() || open.top().text != need) {
                 cout << RED << "Line " << t.line << ": '" << t.text << "' has no matching '" << need << "'\n" << RESET;
+                showLine(code, t.line, t.column);
                 return false;
             }
             open.pop();
@@ -123,6 +127,7 @@ bool checkBrackets(const vector<Token>& tokens) {
     }
     if (!open.isEmpty()) {
         cout << RED << "Line " << open.top().line << ": '" << open.top().text << "' is never closed\n" << RESET;
+        showLine(code, open.top().line, open.top().column);
         return false;
     }
     cout << GREEN << "All brackets are balanced.\n" << RESET;
@@ -130,11 +135,18 @@ bool checkBrackets(const vector<Token>& tokens) {
 }
 
 // Prints one line of the source code, to show where the error is.
-void showLine(const string& code, int number) {
+void showLine(const string& code, int number, int column) {
     istringstream input(code);
     string line;
     for (int i = 1; getline(input, line); i++) {
-        if (i == number) cout << YELLOW << "  " << number << " | " << line << '\n' << RESET;
+        if (i != number) continue;
+        cout << YELLOW << "  " << number << " | " << line << '\n' << RESET;
+        if (column < 1) continue;
+        ostringstream prefix;
+        prefix << "  " << number;
+        string gap = string(prefix.str().size(), ' ') + " | ";
+        for (int c = 0; c < column - 1; c++) gap += (c < (int)line.size() && line[c] == '\t') ? '\t' : ' ';
+        cout << RED << gap << "^\n" << RESET;
     }
 }
 
@@ -154,8 +166,8 @@ void compile(const string& code) {
     int bad = 0;
     for (const Token& t : tokens) {
         if (t.type == UNKNOWN) {
-            cout << RED << "Line " << t.line << ": invalid token '" << t.text << "'\n" << RESET;
-            showLine(code, t.line);
+            cout << RED << "Line " << t.line << ", column " << t.column << ": invalid token '" << t.text << "'\n" << RESET;
+            showLine(code, t.line, t.column);
             bad++;
         }
     }
@@ -163,7 +175,7 @@ void compile(const string& code) {
 
     loading("Step 2: Matching brackets");
     heading("Bracket Check");
-    bool balanced = checkBrackets(tokens);
+    bool balanced = checkBrackets(tokens, code);
 
     if (bad > 0 || !balanced) {
         showResult(false);
@@ -175,11 +187,11 @@ void compile(const string& code) {
     Parser parser(tokens);
     TreeNode* tree = parser.parse();
     for (const Message& w : parser.warnings)
-        cout << YELLOW << "Warning, line " << w.line << ": " << w.text << '\n' << RESET;
+        cout << YELLOW << "Warning, line " << w.line << ", column " << w.column << ": " << w.text << '\n' << RESET;
     if (parser.hasError()) {
         for (const Message& e : parser.errors) {
-            cout << RED << "Line " << e.line << ": " << e.text << '\n' << RESET;
-            showLine(code, e.line);
+            cout << RED << "Line " << e.line << ", column " << e.column << ": " << e.text << '\n' << RESET;
+            showLine(code, e.line, e.column);
         }
         showResult(false);
     } else {
@@ -188,8 +200,17 @@ void compile(const string& code) {
         tree->print();
         showSymbols(parser.symbols);
         heading("Three-Address Code");
-        CodeGenerator().generate(tree);
-        showResult(true);
+        CodeGenerator generator;
+        generator.generate(tree, parser.symbols);
+        generator.print();
+        heading("Program Output");
+        Interpreter interpreter;
+        bool ran = interpreter.run(generator.code);
+        if (!ran) {
+            cout << RED << "Runtime error, line " << interpreter.errorLine << ": " << interpreter.error << '\n' << RESET;
+            showLine(code, interpreter.errorLine);
+        }
+        showResult(ran);
     }
     delete tree;
 }

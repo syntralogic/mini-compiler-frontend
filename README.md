@@ -1,6 +1,6 @@
 # Mini Compiler Front-End (Lexer and Syntax Checker)
 
-A C++ console program that tokenizes a small language, checks its syntax, shows the parse tree and produces three-address code.
+A C++ console program that tokenizes a small language, checks its syntax, shows the parse tree, produces three-address code and runs it.
 
 ## Data structures
 - **Queue:** holds tokens; the parser reads them from the front.
@@ -27,6 +27,7 @@ Comments start with `//`.
 | `Lexer.h` | Breaks code into tokens |
 | `Parser.h` | Grammar rules and parse tree |
 | `CodeGen.h` | Three-address code from the tree |
+| `Interpreter.h` | Runs the three-address code |
 | `DataStructures.h` | Stack and Queue |
 | `samples/` | Example programs |
 
@@ -37,7 +38,7 @@ Comments start with `//`.
 On Windows use `.\main`. To load a sample, choose 2 and enter `samples/correct.txt`.
 
 ## Limitations
-This is only a front-end: it does not run the code. The only type is `int`. `&&` and `||` do not short-circuit. Lexical and bracket errors are reported before parsing starts.
+The only type is `int`. `&&` and `||` short-circuit. A run stops after 100000 steps or 200 printed lines. Lexical and bracket errors are reported before parsing starts.
 
 ## Tests
     bash tests/run.sh

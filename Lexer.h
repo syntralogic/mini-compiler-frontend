@@ -15,6 +15,7 @@ struct Token {
     TokenType type;
     std::string text;
     int line;
+    int column;
 };
 
 inline const char* typeName(TokenType type) {
@@ -33,9 +34,10 @@ public:
         std::vector<Token> tokens;
         int line = 1;
         size_t i = 0;
+        size_t lineStart = 0;
         while (i < code.size()) {
             unsigned char c = code[i];
-            if (c == '\n') { line++; i++; continue; }
+            if (c == '\n') { line++; i++; lineStart = i; continue; }
             if (std::isspace(c)) { i++; continue; }
             if (c == '/' && i + 1 < code.size() && code[i + 1] == '/') {   // comment
                 while (i < code.size() && code[i] != '\n') i++;
@@ -63,9 +65,9 @@ public:
                 type = std::string("(){};").find(code[i]) != std::string::npos ? SYMBOL : UNKNOWN;
                 i++;
             }
-            tokens.push_back({type, code.substr(start, i - start), line});
+            tokens.push_back({type, code.substr(start, i - start), line, int(start - lineStart) + 1});
         }
-        tokens.push_back({END_OF_FILE, "end of code", line});
+        tokens.push_back({END_OF_FILE, "end of code", line, int(i - lineStart) + 1});
         return tokens;
     }
 };

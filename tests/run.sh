@@ -26,5 +26,14 @@ check 'print 1 / 0;' 'Division by zero'
 check 'print 1 & 2;' 'invalid token'
 check 'else { print 1; } print q;' "'q' is not declared"
 check 'if (1) { int = 3; print 1 } print w;' "'w' is not declared"
+check 'int i = 0; int s = 0; while (i < 5) { i = i + 1; s = s + i; } print s * 100;' '1500'
+check 'int x = 0; if (x != 0 && 10 / x > 1) { print 1; } else { print 777; }' '777'
+check 'int x = 0; if (x == 0 || 10 / x > 1) { print 888; }' '888'
+check 'int t1 = 5; print 2 * 3 + t1;' '11'
+check 'int x = 0; print 1 / x;' 'Runtime error, line 1: Division by zero'
+check 'while (1) { }' 'endless loop'
+check 'int x = 2147483647; print x + 1;' 'Integer overflow'
+check 'int x; print x;' 'has no value'
+check 'int a = 1;\nprint zz;' 'Line 2, column 7'
 rm -f "$bin"
 exit $failed

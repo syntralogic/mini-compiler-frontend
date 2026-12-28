@@ -13,7 +13,9 @@ struct TreeNode {
     std::string label;
     std::vector<TreeNode*> children;
 
-    TreeNode(const std::string& text) : label(text) {}
+    int line = 0;
+
+    TreeNode(const std::string& text, int sourceLine = 0) : label(text), line(sourceLine) {}
     ~TreeNode() { for (TreeNode* child : children) delete child; }
     TreeNode(const TreeNode&) = delete;
     TreeNode& operator=(const TreeNode&) = delete;
@@ -40,6 +42,7 @@ struct Symbol {
 
 struct Message {
     int line;
+    int column;
     std::string text;
 };
 
@@ -78,15 +81,15 @@ class Parser {
 
     bool stopped() const { return errors.size() >= MAX_ERRORS; }
 
-    void addError(int line, const std::string& text) {
-        if (!stopped()) errors.push_back({line, text});
+    void addError(const Token& t, const std::string& text) {
+        if (!stopped()) errors.push_back({t.line, t.column, text});
     }
 
     // Syntax error: only the first one until we recover.
     void fail(const std::string& expected) {
         if (panic) return;
         panic = true;
-        addError(peek().line, "Expected " + expected + " but found '" + peek().text + "'");
+        addError(peek(), "Expected " + expected + " but found '" + peek().text + "'");
     }
 
     void expect(const std::string& text) {
@@ -121,7 +124,7 @@ class Parser {
         std::string unique = t.text;
         int old = find(t.text);
         if (old >= 0 && symbols[old].scope == scope) {
-            addError(t.line, "Variable '" + t.text + "' is declared twice");
+            addError(t, "Variable '" + t.text + "' is declared twice");
         } else {
             int count = 1;
             for (const Symbol& s : symbols)
@@ -140,11 +143,11 @@ class Parser {
     TreeNode* use(const Token& t) {
         int i = find(t.text);
         if (i < 0) {
-            addError(t.line, "Variable '" + t.text + "' is not declared");
+            addError(t, "Variable '" + t.text + "' is not declared");
             return new TreeNode(t.text);
         }
         if (!symbols[i].initialized)
-            warnings.push_back({t.line, "Variable '" + t.text + "' may be used before it gets a value"});
+            warnings.push_back({t.line, t.column, "Variable '" + t.text + "' may be used before it gets a value"});
         return new TreeNode(symbols[i].unique);
     }
 
@@ -162,7 +165,7 @@ class Parser {
         Token t = peek();
         if (t.text == "int") {
             take();
-            TreeNode* node = new TreeNode("Declaration");
+            TreeNode* node = new TreeNode("Declaration", t.line);
             if (peek().type != IDENTIFIER) {
                 fail("a variable name");
                 return node;
@@ -180,9 +183,9 @@ class Parser {
         }
         if (t.type == IDENTIFIER) {
             take();
-            TreeNode* node = new TreeNode("Assignment");
+            TreeNode* node = new TreeNode("Assignment", t.line);
             int i = find(t.text);
-            if (i < 0) addError(t.line, "Variable '" + t.text + "' is not declared");
+            if (i < 0) addError(t, "Variable '" + t.text + "' is not declared");
             node->add(new TreeNode(i < 0 ? t.text : symbols[i].unique));
             expect("=");
             if (!panic) {
@@ -194,7 +197,7 @@ class Parser {
         }
         if (t.text == "print") {
             take();
-            TreeNode* node = new TreeNode("Print");
+            TreeNode* node = new TreeNode("Print", t.line);
             node->add(expression());
             expect(";");
             return node;
@@ -202,7 +205,7 @@ class Parser {
         if (t.text == "if") return ifStatement();
         if (t.text == "while") {
             take();
-            TreeNode* node = new TreeNode("While");
+            TreeNode* node = new TreeNode("While", t.line);
             expect("(");
             if (!panic) node->add(expression());
             expect(")");
@@ -216,8 +219,7 @@ class Parser {
     }
 
     TreeNode* ifStatement() {
-        take();
-        TreeNode* node = new TreeNode("If");
+        TreeNode* node = new TreeNode("If", take().line);
         expect("(");
         if (!panic) node->add(expression());
         expect(")");
@@ -267,8 +269,8 @@ class Parser {
         return false;
     }
 
-    TreeNode* join(const std::string& op, TreeNode* left, TreeNode* right) {
-        TreeNode* node = new TreeNode(op);
+    TreeNode* join(const std::string& op, TreeNode* left, TreeNode* right, int line) {
+        TreeNode* node = new TreeNode(op, line);
         node->add(left);
         node->add(right);
         return node;
@@ -277,9 +279,9 @@ class Parser {
     TreeNode* expression() {
         TreeNode* left = andExpression();
         while (!panic && peek().text == "||" && allowOperator()) {
-            std::string op = take().text;
+            Token sign = take();
             TreeNode* right = andExpression();
-            left = join(op, left, right);
+            left = join(sign.text, left, right, sign.line);
         }
         return left;
     }
@@ -287,9 +289,9 @@ class Parser {
     TreeNode* andExpression() {
         TreeNode* left = comparison();
         while (!panic && peek().text == "&&" && allowOperator()) {
-            std::string op = take().text;
+            Token sign = take();
             TreeNode* right = comparison();
-            left = join(op, left, right);
+            left = join(sign.text, left, right, sign.line);
         }
         return left;
     }
@@ -299,9 +301,9 @@ class Parser {
         std::string op = peek().text;
         if (!panic && (op == "==" || op == "!=" || op == "<" || op == ">" || op == "<=" || op == ">=")
             && allowOperator()) {
-            take();
+            int line = take().line;
             TreeNode* right = sum();
-            return join(op, left, right);
+            return join(op, left, right, line);
         }
         return left;
     }
@@ -309,9 +311,9 @@ class Parser {
     TreeNode* sum() {
         TreeNode* left = term();
         while (!panic && (peek().text == "+" || peek().text == "-") && allowOperator()) {
-            std::string op = take().text;
+            Token sign = take();
             TreeNode* right = term();
-            left = join(op, left, right);
+            left = join(sign.text, left, right, sign.line);
         }
         return left;
     }
@@ -319,11 +321,13 @@ class Parser {
     TreeNode* term() {
         TreeNode* left = unary();
         while (!panic && (peek().text == "*" || peek().text == "/" || peek().text == "%") && allowOperator()) {
-            std::string op = take().text;
+            Token sign = take();
+            std::string op = sign.text;
+            Token divisor = peek();
             TreeNode* right = unary();
             if (op != "*" && right->label.find_first_not_of('0') == std::string::npos)
-                addError(peek().line, "Division by zero");
-            left = join(op, left, right);
+                addError(divisor, "Division by zero");
+            left = join(op, left, right, sign.line);
         }
         return left;
     }
@@ -335,7 +339,8 @@ class Parser {
             depth--;
             return new TreeNode("Error");
         }
-        TreeNode* node = new TreeNode(take().text);
+        Token sign = take();
+        TreeNode* node = new TreeNode(sign.text, sign.line);
         node->add(unary());
         depth--;
         return node;
@@ -347,7 +352,7 @@ class Parser {
             size_t first = t.text.find_first_not_of('0');
             std::string digits = first == std::string::npos ? "0" : t.text.substr(first);
             if (digits.size() > 10 || (digits.size() == 10 && digits > "2147483647"))
-                addError(t.line, "Number '" + t.text + "' is too large for int");
+                addError(t, "Number '" + t.text + "' is too large for int");
             return new TreeNode(t.text);
         }
         if (peek().type == IDENTIFIER) return use(take());
